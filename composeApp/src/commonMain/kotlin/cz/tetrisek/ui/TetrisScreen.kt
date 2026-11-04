@@ -45,6 +45,12 @@ val colorGreen = Color(0xFF00FF00)
 val colorPurple = Color(0xFFBB00FF)
 val colorRed = Color(0xFFFF0033)
 
+private enum class TetrisScreenMode {
+    MENU,
+    PLAYING,
+    LEADERBOARD
+}
+
 fun getColorForType(type: TetrominoType?): Color {
     return when (type) {
         TetrominoType.I -> colorCyan
@@ -65,18 +71,44 @@ fun TetrisScreen(engine: TetrisEngine) {
     val haptics = rememberHaptics()
     val scoreStorage = rememberScoreStorage()
 
-    var showLeaderboard by remember { mutableStateOf(false) }
+    var screenMode by remember { mutableStateOf(TetrisScreenMode.MENU) }
+    var leaderboardReturnMode by remember { mutableStateOf(TetrisScreenMode.MENU) }
+    var hasActiveGame by remember { mutableStateOf(false) }
+
+    var menuDifficulty by remember { mutableStateOf(Difficulty.MEDIUM) }
+    var menuStartLevel by remember { mutableIntStateOf(1) }
+
     var playerNick by remember { mutableStateOf(scoreStorage.getPlayerNick()) }
 
-    var highScore by remember(gameState.difficulty) {
-        mutableStateOf(scoreStorage.getHighScore(gameState.difficulty))
+    var highScoreEasy by remember { mutableIntStateOf(scoreStorage.getHighScore(Difficulty.EASY)) }
+    var highScoreMedium by remember { mutableIntStateOf(scoreStorage.getHighScore(Difficulty.MEDIUM)) }
+    var highScoreHard by remember { mutableIntStateOf(scoreStorage.getHighScore(Difficulty.HARD)) }
+
+    fun getHighScoreFor(diff: Difficulty): Int {
+        return when (diff) {
+            Difficulty.EASY -> highScoreEasy
+            Difficulty.MEDIUM -> highScoreMedium
+            Difficulty.HARD -> highScoreHard
+        }
+    }
+
+    fun updateHighScoreFor(diff: Difficulty, newScore: Int) {
+        when (diff) {
+            Difficulty.EASY -> highScoreEasy = newScore
+            Difficulty.MEDIUM -> highScoreMedium = newScore
+            Difficulty.HARD -> highScoreHard = newScore
+        }
+        scoreStorage.saveHighScore(diff, newScore)
+    }
+
+    LaunchedEffect(Unit) {
+        engine.pause()
     }
 
     LaunchedEffect(gameState.score, gameState.difficulty) {
-        val storedHigh = scoreStorage.getHighScore(gameState.difficulty)
-        if (gameState.score > storedHigh) {
-            scoreStorage.saveHighScore(gameState.difficulty, gameState.score)
-            highScore = gameState.score
+        val currentBest = getHighScoreFor(gameState.difficulty)
+        if (gameState.score > currentBest) {
+            updateHighScoreFor(gameState.difficulty, gameState.score)
             val currentNick = scoreStorage.getPlayerNick()
             if (currentNick.length >= 2) {
                 OnlineLeaderboard.submitScore(
@@ -86,8 +118,6 @@ fun TetrisScreen(engine: TetrisEngine) {
                     scoreToSubmit = gameState.score
                 ) {}
             }
-        } else {
-            highScore = storedHigh
         }
     }
 
@@ -103,18 +133,18 @@ fun TetrisScreen(engine: TetrisEngine) {
     } else {
         Brush.verticalGradient(
             colors = listOf(
-                Color(0xFFE8E8EE),
-                Color(0xFFD0D0DC)
+                Color(0xFF0A0A1A),
+                Color(0xFF140024)
             )
         )
     }
 
-    val textColor = if (isDarkTheme) Color.White else Color(0xFF1A1A24)
-    val surfaceColor = if (isDarkTheme) Color(0xFF1A1A24).copy(alpha = 0.6f) else Color.White.copy(alpha = 0.8f)
-    val borderColor = if (isDarkTheme) Color(0xFF4A527A) else Color.LightGray
-    val gridBackgroundColor = if (isDarkTheme) Color(0xFF1E2238).copy(alpha = 0.85f) else Color(0xFF282C44).copy(alpha = 0.9f)
-    val controlButtonColor = if (isDarkTheme) Color(0xFF2A2A35).copy(alpha = 0.8f) else Color(0xFFE0E0E0).copy(alpha = 0.9f)
-    val overlayColor = if (isDarkTheme) Color(0xFF0A0A1A).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.9f)
+    val textColor = Color.White
+    val surfaceColor = Color(0xFF1A1A24).copy(alpha = 0.7f)
+    val borderColor = Color(0xFF4A527A)
+    val gridBackgroundColor = Color(0xFF1E2238).copy(alpha = 0.88f)
+    val controlButtonColor = Color(0xFF2A2A35).copy(alpha = 0.85f)
+    val overlayColor = Color(0xFF0A0A1A).copy(alpha = 0.90f)
 
     LaunchedEffect(gameState.clearTrigger) {
         if (gameState.clearTrigger > 0 && gameState.clearedRows.isNotEmpty()) {
@@ -125,8 +155,8 @@ fun TetrisScreen(engine: TetrisEngine) {
         }
     }
 
-    LaunchedEffect(gameState.isGameOver, gameState.level, gameState.isPaused, gameState.difficulty, showLeaderboard) {
-        if (!gameState.isGameOver && !gameState.isPaused && !showLeaderboard) {
+    LaunchedEffect(gameState.isGameOver, gameState.level, gameState.isPaused, gameState.difficulty, screenMode) {
+        if (screenMode == TetrisScreenMode.PLAYING && !gameState.isGameOver && !gameState.isPaused) {
             while (true) {
                 val speed = when (gameState.difficulty) {
                     Difficulty.EASY -> (1000 - (gameState.level - 1) * 35).coerceAtLeast(150).toLong()
@@ -145,443 +175,795 @@ fun TetrisScreen(engine: TetrisEngine) {
             .background(brush = backgroundBrush)
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
-        if (showLeaderboard) {
-            NeonLeaderboardScreen(
-                initialDifficulty = gameState.difficulty,
-                storage = scoreStorage,
-                currentNick = playerNick,
-                onNickAndScoreUpdated = { diff, updatedNick, syncedScore ->
-                    playerNick = updatedNick
-                    if (diff == gameState.difficulty && syncedScore > highScore) {
-                        highScore = syncedScore
-                    }
-                },
-                onBack = {
-                    haptics.light()
-                    showLeaderboard = false
-                }
-            )
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                // HORNI PANEL
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ScoreBox("SKÓRE", gameState.score.toString(), textColor)
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .border(1.dp, colorCyan.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                            .background(surfaceColor)
-                            .clickable {
-                                haptics.light()
-                                engine.pause()
-                                showLeaderboard = true
-                            }
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        ScoreBox("REKORD 🏆", highScore.toString(), colorYellow)
-                    }
-                    ScoreBox("LEVEL", gameState.level.toString(), textColor)
-                    ScoreBox("ŘADY", gameState.linesCleared.toString(), textColor)
-
-                    IconButton(onClick = {
+        when (screenMode) {
+            TetrisScreenMode.MENU -> {
+                NeonMenuScreen(
+                    selectedDifficulty = menuDifficulty,
+                    startLevel = menuStartLevel,
+                    topScore = getHighScoreFor(menuDifficulty),
+                    playerNick = playerNick,
+                    canContinue = hasActiveGame && !gameState.isGameOver,
+                    savedLevel = gameState.level,
+                    savedScore = gameState.score,
+                    savedDifficultyLabel = gameState.difficulty.label,
+                    onDifficultyChange = { newDiff ->
                         haptics.light()
-                        engine.togglePause()
-                    }) {
-                        Text(
-                            text = if (gameState.isPaused) "▶" else "⏸",
-                            fontSize = 24.sp,
-                            color = textColor
+                        menuDifficulty = newDiff
+                        menuStartLevel = 1
+                    },
+                    onStartLevelChange = { newLvl ->
+                        haptics.light()
+                        menuStartLevel = newLvl.coerceIn(1, 15)
+                    },
+                    onOpenLeaderboard = {
+                        haptics.light()
+                        leaderboardReturnMode = TetrisScreenMode.MENU
+                        screenMode = TetrisScreenMode.LEADERBOARD
+                    },
+                    onContinueGame = {
+                        haptics.light()
+                        engine.resume()
+                        screenMode = TetrisScreenMode.PLAYING
+                    },
+                    onStartNewGame = {
+                        haptics.heavy()
+                        engine.startNewGame(
+                            difficulty = menuDifficulty,
+                            startLevel = menuStartLevel
                         )
+                        hasActiveGame = true
+                        screenMode = TetrisScreenMode.PLAYING
                     }
+                )
+            }
+
+            TetrisScreenMode.LEADERBOARD -> {
+                val initialDiff = if (leaderboardReturnMode == TetrisScreenMode.PLAYING) {
+                    gameState.difficulty
+                } else {
+                    menuDifficulty
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // STREDNI CAST: Levy panel + Herni plocha
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    horizontalArrangement = Arrangement.Start,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Levy sloupec
-                    Column(
-                        modifier = Modifier.width(84.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        PiecePreviewBox("NÁSLEDUJÍCÍ", gameState.nextPiece, textColor, surfaceColor, borderColor)
-                        PiecePreviewBox("SCHRÁNKA", gameState.holdPiece, textColor, surfaceColor, borderColor)
-
-                        OutlinedButton(
-                            onClick = {
-                                haptics.light()
-                                engine.hold()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = textColor, containerColor = surfaceColor)
-                        ) {
-                            Text("Uložit", fontSize = 12.sp, maxLines = 1)
+                NeonLeaderboardScreen(
+                    initialDifficulty = initialDiff,
+                    storage = scoreStorage,
+                    currentNick = playerNick,
+                    onNickAndScoreUpdated = { diff, updatedNick, syncedScore ->
+                        playerNick = updatedNick
+                        if (syncedScore > getHighScoreFor(diff)) {
+                            updateHighScoreFor(diff, syncedScore)
                         }
+                    },
+                    onBack = {
+                        haptics.light()
+                        screenMode = leaderboardReturnMode
+                    }
+                )
+            }
 
-                        // Volba obtiznosti
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            TetrisScreenMode.PLAYING -> {
+                val activeHighScore = getHighScoreFor(gameState.difficulty)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    // HORNI PANEL
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ScoreBox("SKÓRE", gameState.score.toString(), textColor)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, colorCyan.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                                .background(surfaceColor)
+                                .clickable {
+                                    haptics.light()
+                                    engine.pause()
+                                    leaderboardReturnMode = TetrisScreenMode.PLAYING
+                                    screenMode = TetrisScreenMode.LEADERBOARD
+                                }
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            ScoreBox("REKORD 🏆", activeHighScore.toString(), colorYellow)
+                        }
+                        ScoreBox("LEVEL", gameState.level.toString(), textColor)
+                        ScoreBox("ŘADY", gameState.linesCleared.toString(), textColor)
+
+                        IconButton(onClick = {
+                            haptics.light()
+                            engine.togglePause()
+                        }) {
                             Text(
-                                text = "OBTÍŽNOST",
-                                color = textColor.copy(alpha = 0.7f),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp,
-                                maxLines = 1
+                                text = if (gameState.isPaused) "▶" else "⏸",
+                                fontSize = 24.sp,
+                                color = textColor
                             )
-                            Spacer(modifier = Modifier.height(3.dp))
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // STREDNI CAST: Levy panel + Herni plocha
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        horizontalArrangement = Arrangement.Start,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Levy sloupec (obtiznost a start level jsou behem hry uzamcene)
+                        Column(
+                            modifier = Modifier.width(84.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            PiecePreviewBox("NÁSLEDUJÍCÍ", gameState.nextPiece, textColor, surfaceColor, borderColor)
+                            PiecePreviewBox("SCHRÁNKA", gameState.holdPiece, textColor, surfaceColor, borderColor)
+
                             OutlinedButton(
                                 onClick = {
                                     haptics.light()
-                                    engine.cycleDifficulty()
+                                    engine.hold()
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = textColor, containerColor = surfaceColor)
                             ) {
-                                Text(gameState.difficulty.label, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text("Uložit", fontSize = 12.sp, maxLines = 1)
                             }
-                        }
 
-                        // Volba startovniho levelu
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "START LVL",
-                                color = textColor.copy(alpha = 0.7f),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp,
-                                maxLines = 1
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Row(
+                            // Uzamceny stitek obtiznosti (nelze menit behem hry)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(34.dp)
-                                    .border(1.dp, borderColor.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
-                                    .background(surfaceColor, RoundedCornerShape(8.dp)),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(surfaceColor)
+                                    .border(1.dp, borderColor.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                                    .padding(vertical = 6.dp, horizontal = 4.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(26.dp)
-                                        .fillMaxHeight()
-                                        .clip(RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp))
-                                        .clickable {
-                                            haptics.light()
-                                            engine.changeStartLevel(-1)
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("-", color = textColor, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                }
-
                                 Text(
-                                    text = gameState.startLevel.toString(),
-                                    color = textColor,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
+                                    text = "OBTÍŽNOST",
+                                    color = textColor.copy(alpha = 0.6f),
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
                                 )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = gameState.difficulty.label.uppercase(),
+                                    color = colorCyan,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1
+                                )
+                            }
 
+                            // Tlacitko pro navrat do menu
+                            OutlinedButton(
+                                onClick = {
+                                    haptics.light()
+                                    engine.pause()
+                                    menuStartLevel = 1
+                                    screenMode = TetrisScreenMode.MENU
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = Color(0xFFFACC15),
+                                    containerColor = Color(0xFF1E293B).copy(alpha = 0.85f)
+                                )
+                            ) {
+                                Text("MENU", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        // Hlavni herni plocha s glow efektem
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .aspectRatio(0.5f)
+                                .border(2.dp, borderColor.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
+                                .background(gridBackgroundColor, RoundedCornerShape(8.dp))
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val cellWidth = size.width / 10
+                                val cellHeight = size.height / 20
+
+                                for (y in 0 until 20) {
+                                    for (x in 0 until 10) {
+                                        drawRect(
+                                            color = Color.White.copy(alpha = 0.12f),
+                                            topLeft = Offset(x * cellWidth, y * cellHeight),
+                                            size = Size(cellWidth, cellHeight),
+                                            style = Stroke(width = 1f)
+                                        )
+                                    }
+                                }
+
+                                for (y in 0 until 20) {
+                                    for (x in 0 until 10) {
+                                        val type = gameState.grid[y][x]
+                                        if (type != null) {
+                                            drawGlowingBlock(x, y, cellWidth, cellHeight, getColorForType(type))
+                                        }
+                                    }
+                                }
+
+                                val ghost = engine.getGhostPiece()
+                                if (ghost != null && !gameState.isPaused) {
+                                    val color = getColorForType(ghost.type).copy(alpha = 0.3f)
+                                    for (pos in ghost.getAbsolutePositions()) {
+                                        if (pos.y >= 0) {
+                                            drawGlowingBlock(pos.x, pos.y, cellWidth, cellHeight, color, isGhost = true)
+                                        }
+                                    }
+                                }
+
+                                val current = gameState.currentPiece
+                                if (current != null && !gameState.isPaused) {
+                                    val color = getColorForType(current.type)
+                                    for (pos in current.getAbsolutePositions()) {
+                                        if (pos.y >= 0) {
+                                            drawGlowingBlock(pos.x, pos.y, cellWidth, cellHeight, color)
+                                        }
+                                    }
+                                }
+
+                                for (rowY in flashingRows) {
+                                    drawRoundRect(
+                                        color = colorCyan.copy(alpha = 0.4f),
+                                        topLeft = Offset(0f, rowY * cellHeight - 4f),
+                                        size = Size(size.width, cellHeight + 8f),
+                                        cornerRadius = CornerRadius(4f, 4f)
+                                    )
+                                    drawRoundRect(
+                                        color = Color.White.copy(alpha = 0.9f),
+                                        topLeft = Offset(0f, rowY * cellHeight),
+                                        size = Size(size.width, cellHeight),
+                                        cornerRadius = CornerRadius(4f, 4f)
+                                    )
+                                }
+                            }
+
+                            if (gameState.isPaused && !gameState.isGameOver) {
                                 Box(
                                     modifier = Modifier
-                                        .width(26.dp)
-                                        .fillMaxHeight()
-                                        .clip(RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp))
-                                        .clickable {
-                                            haptics.light()
-                                            engine.changeStartLevel(1)
-                                        },
+                                        .fillMaxSize()
+                                        .background(overlayColor)
+                                        .padding(16.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text("+", color = textColor, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "PAUZA",
+                                            color = textColor,
+                                            fontSize = 26.sp,
+                                            fontWeight = FontWeight.Black,
+                                            letterSpacing = 4.sp
+                                        )
+                                        Button(
+                                            onClick = {
+                                                haptics.light()
+                                                engine.resume()
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = colorCyan,
+                                                contentColor = Color.Black
+                                            )
+                                        ) {
+                                            Text("Pokračovat ve hře", fontWeight = FontWeight.Bold)
+                                        }
+                                        Button(
+                                            onClick = {
+                                                haptics.light()
+                                                leaderboardReturnMode = TetrisScreenMode.PLAYING
+                                                screenMode = TetrisScreenMode.LEADERBOARD
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFFFACC15),
+                                                contentColor = Color.Black
+                                            )
+                                        ) {
+                                            Text("Online rekordy", fontWeight = FontWeight.Bold)
+                                        }
+                                        Button(
+                                            onClick = {
+                                                haptics.light()
+                                                menuStartLevel = 1
+                                                screenMode = TetrisScreenMode.MENU
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFF475569),
+                                                contentColor = Color.White
+                                            )
+                                        ) {
+                                            Text("Zpět do menu", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (gameState.isGameOver) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(overlayColor)
+                                        .padding(16.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "KONEC HRY",
+                                            color = colorRed,
+                                            fontSize = 24.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Text(
+                                            text = "Skóre: ${gameState.score} b.",
+                                            color = textColor,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Button(
+                                            onClick = {
+                                                haptics.heavy()
+                                                engine.startNewGame(
+                                                    difficulty = gameState.difficulty,
+                                                    startLevel = menuStartLevel
+                                                )
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = colorCyan,
+                                                contentColor = Color.Black
+                                            )
+                                        ) {
+                                            Text("Hrát znovu", fontWeight = FontWeight.Bold)
+                                        }
+                                        Button(
+                                            onClick = {
+                                                haptics.light()
+                                                leaderboardReturnMode = TetrisScreenMode.PLAYING
+                                                screenMode = TetrisScreenMode.LEADERBOARD
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFFFACC15),
+                                                contentColor = Color.Black
+                                            )
+                                        ) {
+                                            Text("Online rekordy", fontWeight = FontWeight.Bold)
+                                        }
+                                        Button(
+                                            onClick = {
+                                                haptics.light()
+                                                hasActiveGame = false
+                                                menuStartLevel = 1
+                                                screenMode = TetrisScreenMode.MENU
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFF475569),
+                                                contentColor = Color.White
+                                            )
+                                        ) {
+                                            Text("Zpět do menu", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
                                 }
                             }
                         }
+                    }
 
-                        // Tlacitko pro otevreni online rekordu
-                        OutlinedButton(
-                            onClick = {
-                                haptics.light()
-                                engine.pause()
-                                showLeaderboard = true
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = Color(0xFFFACC15),
-                                containerColor = Color(0xFF1E293B).copy(alpha = 0.85f)
-                            )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // SPODNI PANEL: Ovladani + Copyright
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("REKORDY", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(12.dp))
-
-                    // Hlavni herni plocha s glow efektem
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .aspectRatio(0.5f)
-                            .border(2.dp, borderColor.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
-                            .background(gridBackgroundColor, RoundedCornerShape(8.dp))
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val cellWidth = size.width / 10
-                            val cellHeight = size.height / 20
-
-                            for (y in 0 until 20) {
-                                for (x in 0 until 10) {
-                                    drawRect(
-                                        color = Color.White.copy(alpha = 0.12f),
-                                        topLeft = Offset(x * cellWidth, y * cellHeight),
-                                        size = Size(cellWidth, cellHeight),
-                                        style = Stroke(width = 1f)
-                                    )
-                                }
-                            }
-
-                            for (y in 0 until 20) {
-                                for (x in 0 until 10) {
-                                    val type = gameState.grid[y][x]
-                                    if (type != null) {
-                                        drawGlowingBlock(x, y, cellWidth, cellHeight, getColorForType(type))
-                                    }
-                                }
-                            }
-
-                            val ghost = engine.getGhostPiece()
-                            if (ghost != null && !gameState.isPaused) {
-                                val color = getColorForType(ghost.type).copy(alpha = 0.3f)
-                                for (pos in ghost.getAbsolutePositions()) {
-                                    if (pos.y >= 0) {
-                                        drawGlowingBlock(pos.x, pos.y, cellWidth, cellHeight, color, isGhost = true)
-                                    }
-                                }
-                            }
-
-                            val current = gameState.currentPiece
-                            if (current != null && !gameState.isPaused) {
-                                val color = getColorForType(current.type)
-                                for (pos in current.getAbsolutePositions()) {
-                                    if (pos.y >= 0) {
-                                        drawGlowingBlock(pos.x, pos.y, cellWidth, cellHeight, color)
-                                    }
-                                }
-                            }
-
-                            for (rowY in flashingRows) {
-                                drawRoundRect(
-                                    color = colorCyan.copy(alpha = 0.4f),
-                                    topLeft = Offset(0f, rowY * cellHeight - 4f),
-                                    size = Size(size.width, cellHeight + 8f),
-                                    cornerRadius = CornerRadius(4f, 4f)
-                                )
-                                drawRoundRect(
-                                    color = Color.White.copy(alpha = 0.9f),
-                                    topLeft = Offset(0f, rowY * cellHeight),
-                                    size = Size(size.width, cellHeight),
-                                    cornerRadius = CornerRadius(4f, 4f)
-                                )
-                            }
-                        }
-
-                        if (gameState.isPaused && !gameState.isGameOver) {
-                            Box(
+                            IconButton(
+                                onClick = {
+                                    haptics.light()
+                                    engine.moveLeft()
+                                },
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(overlayColor)
-                                    .padding(16.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Text(
-                                        text = "PAUZA",
-                                        color = textColor,
-                                        fontSize = 28.sp,
-                                        fontWeight = FontWeight.Black,
-                                        letterSpacing = 4.sp
-                                    )
-                                    Button(
-                                        onClick = {
-                                            haptics.light()
-                                            engine.resume()
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = colorCyan,
-                                            contentColor = Color.Black
-                                        )
-                                    ) {
-                                        Text("Pokračovat", fontWeight = FontWeight.Bold)
-                                    }
-                                    Button(
-                                        onClick = {
-                                            haptics.light()
-                                            showLeaderboard = true
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = Color(0xFFFACC15),
-                                            contentColor = Color.Black
-                                        )
-                                    ) {
-                                        Text("Online rekordy", fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
+                                    .size(60.dp)
+                                    .background(controlButtonColor, CircleShape)
+                            ) { Text("◄", fontSize = 26.sp, color = textColor) }
 
-                        if (gameState.isGameOver) {
-                            Box(
+                            IconButton(
+                                onClick = {
+                                    haptics.light()
+                                    engine.rotate()
+                                },
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(overlayColor)
-                                    .padding(16.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Text(
-                                        text = "KONEC HRY",
-                                        color = colorRed,
-                                        fontSize = 26.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Text(
-                                        text = "Skóre: ${gameState.score} b.",
-                                        color = textColor,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Button(
-                                        onClick = {
-                                            haptics.heavy()
-                                            engine.restart()
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = colorCyan,
-                                            contentColor = Color.Black
-                                        )
-                                    ) {
-                                        Text("Hrát znovu", fontWeight = FontWeight.Bold)
-                                    }
-                                    Button(
-                                        onClick = {
-                                            haptics.light()
-                                            showLeaderboard = true
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = Color(0xFFFACC15),
-                                            contentColor = Color.Black
-                                        )
-                                    ) {
-                                        Text("Online rekordy", fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
+                                    .size(60.dp)
+                                    .background(controlButtonColor, CircleShape)
+                            ) { Text("↻", fontSize = 26.sp, color = textColor) }
+
+                            IconButton(
+                                onClick = {
+                                    haptics.heavy()
+                                    engine.hardDrop()
+                                },
+                                modifier = Modifier
+                                    .size(60.dp)
+                                    .background(controlButtonColor, CircleShape)
+                            ) { Text("⏬", fontSize = 26.sp, color = textColor) }
+
+                            IconButton(
+                                onClick = {
+                                    haptics.light()
+                                    engine.moveRight()
+                                },
+                                modifier = Modifier
+                                    .size(60.dp)
+                                    .background(controlButtonColor, CircleShape)
+                            ) { Text("►", fontSize = 26.sp, color = textColor) }
                         }
+
+                        Text(
+                            text = "© 2026 Created by Pavel Mareš",
+                            color = textColor.copy(alpha = 0.55f),
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1
+                        )
                     }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // SPODNI PANEL: Ovladani + Copyright
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(
-                            onClick = {
-                                haptics.light()
-                                engine.moveLeft()
-                            },
-                            modifier = Modifier
-                                .size(60.dp)
-                                .background(controlButtonColor, CircleShape)
-                        ) { Text("◄", fontSize = 26.sp, color = textColor) }
-
-                        IconButton(
-                            onClick = {
-                                haptics.light()
-                                engine.rotate()
-                            },
-                            modifier = Modifier
-                                .size(60.dp)
-                                .background(controlButtonColor, CircleShape)
-                        ) { Text("↻", fontSize = 26.sp, color = textColor) }
-
-                        IconButton(
-                            onClick = {
-                                haptics.heavy()
-                                engine.hardDrop()
-                            },
-                            modifier = Modifier
-                                .size(60.dp)
-                                .background(controlButtonColor, CircleShape)
-                        ) { Text("⏬", fontSize = 26.sp, color = textColor) }
-
-                        IconButton(
-                            onClick = {
-                                haptics.light()
-                                engine.moveRight()
-                            },
-                            modifier = Modifier
-                                .size(60.dp)
-                                .background(controlButtonColor, CircleShape)
-                        ) { Text("►", fontSize = 26.sp, color = textColor) }
-                    }
-
-                    Text(
-                        text = "© 2026 Created by Pavel Mareš",
-                        color = textColor.copy(alpha = 0.55f),
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1
-                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun NeonMenuScreen(
+    selectedDifficulty: Difficulty,
+    startLevel: Int,
+    topScore: Int,
+    playerNick: String,
+    canContinue: Boolean,
+    savedLevel: Int,
+    savedScore: Int,
+    savedDifficultyLabel: String,
+    onDifficultyChange: (Difficulty) -> Unit,
+    onStartLevelChange: (Int) -> Unit,
+    onOpenLeaderboard: () -> Unit,
+    onContinueGame: () -> Unit,
+    onStartNewGame: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        // 1. Horni lista: Rekord pro zvolenou obtiznost vlevo, Nick vpravo
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF0F172A))
+                .border(1.dp, Color(0xFF334155), RoundedCornerShape(8.dp))
+                .clickable { onOpenLeaderboard() }
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "REKORD: ${topScore.toString().padStart(7, '0')}",
+                color = Color(0xFFFACC15),
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 11.sp,
+                maxLines = 1,
+                softWrap = false
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = if (playerNick.isBlank()) "NICK: NENASTAVEN" else "NICK: $playerNick",
+                color = colorCyan,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End
+            )
+        }
+
+        // 2. Neonovy banner s kostkami
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF0F172A))
+                .border(2.5.dp, colorCyan, RoundedCornerShape(12.dp))
+                .padding(vertical = 10.dp, horizontal = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "NEONOVÉ KOSTKY",
+                    color = colorCyan,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 23.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
+                )
+                Text(
+                    text = "ARKÁDOVÝ TETRIS • 3 OBTÍŽNOSTI",
+                    color = Color(0xFF93C5FD),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Canvas(modifier = Modifier.size(width = 210.dp, height = 40.dp)) {
+                    val cell = size.height * 0.46f
+                    // T-kostka vlevo (fialova)
+                    drawGlowingBlock(1, 0, cell, cell, colorPurple)
+                    drawGlowingBlock(0, 1, cell, cell, colorPurple)
+                    drawGlowingBlock(1, 1, cell, cell, colorPurple)
+                    drawGlowingBlock(2, 1, cell, cell, colorPurple)
+                    // O-kostka uprostred (zluta)
+                    drawGlowingBlock(4, 0, cell, cell, colorYellow)
+                    drawGlowingBlock(5, 0, cell, cell, colorYellow)
+                    drawGlowingBlock(4, 1, cell, cell, colorYellow)
+                    drawGlowingBlock(5, 1, cell, cell, colorYellow)
+                    // Z-kostka vpravo (cervena)
+                    drawGlowingBlock(7, 0, cell, cell, colorRed)
+                    drawGlowingBlock(8, 0, cell, cell, colorRed)
+                    drawGlowingBlock(8, 1, cell, cell, colorRed)
+                    drawGlowingBlock(9, 1, cell, cell, colorRed)
+                }
+            }
+        }
+
+        // 3. Nastaveni hry (Obtiznost + Startovni uroven)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF0F172A))
+                .border(2.dp, colorPurple, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // OBTIZNOST (LEHKA / STREDNI / TEZKA)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "OBTÍŽNOST HRY",
+                    color = Color(0xFFFACC15),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Difficulty.entries.forEach { item ->
+                        val selected = item == selectedDifficulty
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) colorPurple else Color(0xFF1E293B))
+                                .border(
+                                    width = 2.dp,
+                                    color = if (selected) Color.White else Color(0xFF475569),
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .clickable { onDifficultyChange(item) }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = item.label.uppercase(),
+                                color = Color.White,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+
+            // STARTOVNI UROVEN (01 - 15)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "STARTOVNÍ ÚROVEŇ RYCHLOSTI (01 - 15)",
+                    color = Color(0xFFFACC15),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                ) {
+                    NeonStepButton("-5") { onStartLevelChange(startLevel - 5) }
+                    NeonStepButton("-") { onStartLevelChange(startLevel - 1) }
+                    Box(
+                        modifier = Modifier
+                            .width(64.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF070A14))
+                            .border(2.dp, colorCyan, RoundedCornerShape(6.dp))
+                            .padding(vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = startLevel.toString().padStart(2, '0'),
+                            color = Color.White,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp,
+                            maxLines = 1
+                        )
+                    }
+                    NeonStepButton("+") { onStartLevelChange(startLevel + 1) }
+                    NeonStepButton("+5") { onStartLevelChange(startLevel + 5) }
+                }
+            }
+        }
+
+        // 4. Spodni tlacitka (ONLINE REKORDY + POKRACOVAT + NOVA HRA) a copyright
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF1E293B))
+                    .border(2.dp, Color(0xFFFACC15), RoundedCornerShape(10.dp))
+                    .clickable { onOpenLeaderboard() }
+                    .padding(vertical = 9.dp, horizontal = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "ONLINE REKORDY (TOP 50)",
+                    color = Color(0xFFFACC15),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
+                )
+            }
+
+            if (canContinue) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF3B82F6))
+                        .border(2.dp, Color(0xFFFDE047), RoundedCornerShape(10.dp))
+                        .clickable { onContinueGame() }
+                        .padding(vertical = 9.dp, horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "POKRAČOVAT (${savedDifficultyLabel.uppercase()} • ÚR. ${savedLevel.toString().padStart(2, '0')} • $savedScore B.)",
+                        color = Color.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF22C55E))
+                    .border(2.dp, Color.White, RoundedCornerShape(10.dp))
+                    .clickable { onStartNewGame() }
+                    .padding(vertical = 10.dp, horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "NOVÁ HRA",
+                    color = Color(0xFF052E16),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 17.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
+                )
+            }
+
+            Text(
+                text = "© 2026 Created by Pavel Mareš",
+                color = Color(0xFF94A3B8),
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun NeonStepButton(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF1E293B))
+            .border(2.dp, Color(0xFF94A3B8), RoundedCornerShape(8.dp))
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 13.sp,
+            maxLines = 1
+        )
     }
 }
 
@@ -1032,7 +1414,7 @@ private fun NeonLeaderboardScreen(
             }
         }
 
-        // 5. Spodni tlacitko Zpet do hry a copyright
+        // 5. Spodni tlacitko Zpet a copyright
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1044,7 +1426,7 @@ private fun NeonLeaderboardScreen(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "ZPĚT DO HRY",
+                text = "ZPĚT",
                 color = Color.White,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.ExtraBold,
