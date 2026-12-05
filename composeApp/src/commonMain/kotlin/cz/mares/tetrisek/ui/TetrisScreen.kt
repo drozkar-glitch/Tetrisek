@@ -10,7 +10,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,10 +20,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -99,6 +96,23 @@ fun TetrisScreen(engine: TetrisEngine) {
             Difficulty.HARD -> highScoreHard = newScore
         }
         scoreStorage.saveHighScore(diff, newScore)
+    }
+
+    fun applyAuthenticatedAccount(canonicalNick: String, synced: SyncedScores) {
+        playerNick = canonicalNick
+        highScoreEasy = synced.easy
+        highScoreMedium = synced.medium
+        highScoreHard = synced.hard
+        scoreStorage.saveHighScore(Difficulty.EASY, synced.easy)
+        scoreStorage.saveHighScore(Difficulty.MEDIUM, synced.medium)
+        scoreStorage.saveHighScore(Difficulty.HARD, synced.hard)
+    }
+
+    fun clearLocalAccountState() {
+        playerNick = ""
+        highScoreEasy = 0
+        highScoreMedium = 0
+        highScoreHard = 0
     }
 
     LaunchedEffect(Unit) {
@@ -232,6 +246,12 @@ fun TetrisScreen(engine: TetrisEngine) {
                         if (syncedScore > getHighScoreFor(diff)) {
                             updateHighScoreFor(diff, syncedScore)
                         }
+                    },
+                    onAuthenticatedAccount = { canonicalNick, synced ->
+                        applyAuthenticatedAccount(canonicalNick, synced)
+                    },
+                    onAccountCleared = {
+                        clearLocalAccountState()
                     },
                     onBack = {
                         haptics.light()
@@ -973,17 +993,17 @@ private fun NeonLeaderboardScreen(
     storage: ScoreStorage,
     currentNick: String,
     onNickAndScoreUpdated: (Difficulty, String, Int) -> Unit,
+    onAuthenticatedAccount: (String, SyncedScores) -> Unit,
+    onAccountCleared: () -> Unit,
     onBack: () -> Unit
 ) {
     var selectedTab by remember { mutableStateOf(initialDifficulty) }
-    var nickInput by remember { mutableStateOf("") }
     var entries by remember { mutableStateOf<List<LeaderboardEntry>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
-    var isSubmitting by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var statusIsError by remember { mutableStateOf(false) }
 
-    var personalScore by remember(selectedTab) {
+    var personalScore by remember(selectedTab, currentNick) {
         mutableIntStateOf(storage.getHighScore(selectedTab))
     }
 
@@ -997,6 +1017,11 @@ private fun NeonLeaderboardScreen(
         ) { fetched, err ->
             isLoading = false
             entries = fetched
+            val myRemote = fetched.firstOrNull { it.isCurrentPlayer }?.score ?: 0
+            if (currentNick.isNotBlank() && myRemote > personalScore) {
+                personalScore = myRemote
+                onNickAndScoreUpdated(targetDiff, currentNick, myRemote)
+            }
             if (err != null && statusText == null) {
                 statusText = err
                 statusIsError = true
@@ -1117,170 +1142,36 @@ private fun NeonLeaderboardScreen(
             }
         }
 
-        // 3. Jednorazove zadani nicku (po ulozeni se trvale zamkne a zmizi)
-        if (currentNick.isBlank()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF0F172A))
-                    .border(2.dp, Color(0xFF3B82F6), RoundedCornerShape(10.dp))
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "ZVOL SI PŘEZDÍVKU",
-                        color = Color(0xFF93C5FD),
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = "OSOBNÍ: $personalScore B.",
-                        color = Color(0xFFFACC15),
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF070A14))
-                            .border(2.dp, Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (nickInput.isEmpty()) {
-                            Text(
-                                text = "Zadej nick (2-14 znaků)...",
-                                color = Color(0xFF64748B),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                                maxLines = 1
-                            )
-                        }
-                        BasicTextField(
-                            value = nickInput,
-                            onValueChange = { next ->
-                                if (next.length <= 14) {
-                                    nickInput = next.replace("\n", "")
-                                }
-                            },
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = Color.White,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 13.sp
-                            ),
-                            cursorBrush = SolidColor(colorCyan),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSubmitting) Color(0xFF475569) else Color(0xFF22C55E))
-                            .border(2.dp, Color.White, RoundedCornerShape(8.dp))
-                            .clickable(enabled = !isSubmitting) {
-                                isSubmitting = true
-                                statusText = "Ověřuji přezdívku a ukládám..."
-                                statusIsError = false
-                                OnlineLeaderboard.submitScore(
-                                    storage = storage,
-                                    difficulty = selectedTab,
-                                    rawNick = nickInput,
-                                    scoreToSubmit = personalScore
-                                ) { res ->
-                                    isSubmitting = false
-                                    if (res.status == SubmitResultStatus.SUCCESS) {
-                                        val clean = OnlineLeaderboard.sanitizeNick(nickInput)
-                                        statusText = null
-                                        statusIsError = false
-                                        personalScore = maxOf(personalScore, res.syncedScore)
-                                        onNickAndScoreUpdated(selectedTab, clean, res.syncedScore)
-                                        refreshLeaderboard(selectedTab)
-                                    } else {
-                                        statusText = res.message
-                                        statusIsError = true
-                                    }
-                                }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (isSubmitting) "..." else "ULOŽIT",
-                            color = Color(0xFF052E16),
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 13.sp,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                if (statusText != null) {
-                    Text(
-                        text = statusText ?: "",
-                        color = if (statusIsError) Color(0xFFF87171) else Color(0xFF4ADE80),
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp
-                    )
-                }
+        // 3. Prihlaseni / registrace pres Nick + ciselny PIN (pro vice zarizeni)
+        NeonAccountSection(
+            storage = storage,
+            currentNick = currentNick,
+            personalScore = personalScore,
+            onAuthenticated = { canonicalNick, syncedScores ->
+                personalScore = syncedScores.forDifficulty(selectedTab)
+                onAuthenticatedAccount(canonicalNick, syncedScores)
+                refreshLeaderboard(selectedTab)
+            },
+            onSessionCleared = {
+                personalScore = 0
+                onAccountCleared()
+                refreshLeaderboard(selectedTab)
+            },
+            onStatusMessage = { msg, isErr ->
+                statusText = msg
+                statusIsError = isErr
             }
-        } else {
-            // Uzamceny informacni prouzek po ulozeni nicku
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF0F172A))
-                    .border(1.dp, colorCyan, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "HRÁČ: $currentNick",
-                    color = colorCyan,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 6.dp)
-                )
-                Text(
-                    text = "OSOBNÍ: ${personalScore.toString().padStart(7, '0')} B.",
-                    color = Color(0xFFFACC15),
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
+        )
+
+        if (statusText != null) {
+            Text(
+                text = statusText ?: "",
+                color = if (statusIsError) Color(0xFFF87171) else Color(0xFF4ADE80),
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
         // 4. Posuvna tabulka TOP 50 rekordu
@@ -1334,7 +1225,7 @@ private fun NeonLeaderboardScreen(
                     entries.isEmpty() -> {
                         Text(
                             text = if (currentNick.isBlank()) {
-                                "V obtížnosti ${selectedTab.label} zatím nikdo není.\nZadej přezdívku nahoře a nahraj první rekord!"
+                                "V obtížnosti ${selectedTab.label} zatím nikdo není.\nPřihlas se nahoře nickem a PINem a nahraj první rekord!"
                             } else {
                                 "V obtížnosti ${selectedTab.label} zatím nejsou žádné nenulové rekordy."
                             },

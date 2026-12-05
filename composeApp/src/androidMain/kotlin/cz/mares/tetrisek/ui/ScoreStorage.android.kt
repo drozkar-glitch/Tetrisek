@@ -34,6 +34,24 @@ actual fun rememberScoreStorage(): ScoreStorage {
                 prefs.edit().putString("player_nick", nick.trim()).apply()
             }
 
+            override fun getPlayerPinHash(): String {
+                return prefs.getString("player_pin_hash", "")?.trim() ?: ""
+            }
+
+            override fun savePlayerPinHash(pinHash: String) {
+                prefs.edit().putString("player_pin_hash", pinHash.trim()).apply()
+            }
+
+            override fun clearAccountSession() {
+                val editor = prefs.edit()
+                    .putString("player_nick", "")
+                    .putString("player_pin_hash", "")
+                Difficulty.entries.forEach { diff ->
+                    editor.putInt("high_score_${diff.name}", 0)
+                }
+                editor.apply()
+            }
+
             override fun getOrCreateDeviceId(): String {
                 val existing = prefs.getString("device_id", null)
                 if (!existing.isNullOrBlank() && existing.length >= 12) {

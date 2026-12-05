@@ -276,6 +276,8 @@ kotlin {
         }
         androidMain.dependencies {
             implementation("androidx.activity:activity-compose:1.9.0")
+            implementation("androidx.credentials:credentials:1.3.0")
+            implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
         }
         iosMain.dependencies {
         }
@@ -301,12 +303,12 @@ android {
 
     signingConfigs {
         create("release") {
-            val keystorePath = System.getenv("CM_KEYSTORE_PATH")
-            if (keystorePath != null) {
+            val keystorePath = System.getenv("CM_KEYSTORE_PATH") ?: System.getenv("ANDROID_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("CM_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("CM_KEY_ALIAS")
-                keyPassword = System.getenv("CM_KEY_PASSWORD")
+                storePassword = System.getenv("CM_KEYSTORE_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("CM_KEY_ALIAS") ?: System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("CM_KEY_PASSWORD") ?: System.getenv("ANDROID_KEY_PASSWORD")
             }
         }
     }
@@ -314,8 +316,8 @@ android {
     buildTypes {
         getByName("release") {
             isMinifyEnabled = false
-            val keystorePath = System.getenv("CM_KEYSTORE_PATH")
-            if (keystorePath != null) {
+            val keystorePath = System.getenv("CM_KEYSTORE_PATH") ?: System.getenv("ANDROID_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }

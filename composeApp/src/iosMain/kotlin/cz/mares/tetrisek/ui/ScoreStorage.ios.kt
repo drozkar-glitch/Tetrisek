@@ -50,6 +50,22 @@ actual fun rememberScoreStorage(): ScoreStorage {
                 defaults.setObject(nick.trim(), forKey = "tetrisek_player_nick")
             }
 
+            override fun getPlayerPinHash(): String {
+                return defaults.stringForKey("tetrisek_player_pin_hash")?.trim() ?: ""
+            }
+
+            override fun savePlayerPinHash(pinHash: String) {
+                defaults.setObject(pinHash.trim(), forKey = "tetrisek_player_pin_hash")
+            }
+
+            override fun clearAccountSession() {
+                defaults.setObject("", forKey = "tetrisek_player_nick")
+                defaults.setObject("", forKey = "tetrisek_player_pin_hash")
+                Difficulty.entries.forEach { diff ->
+                    defaults.setInteger(0L, forKey = "high_score_${diff.name}")
+                }
+            }
+
             override fun getOrCreateDeviceId(): String {
                 val existing = defaults.stringForKey("tetrisek_device_id")
                 if (!existing.isNullOrBlank() && existing.length >= 12) {
